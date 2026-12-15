@@ -13,7 +13,6 @@ BRAND_COLORS = {
     "Claude": "#e07a5f",
     "Codex": "#10a37f",
     "Gemini": "#4ea8de",
-    "Argon": "#a855f7",
 }
 
 # 1분 주기는 사용량 API 가 자주 'timed out'/429 로 응답해 5분으로 늘렸다(잔여율은 분 단위로 급변하지 않는다).

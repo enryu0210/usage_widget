@@ -1,6 +1,6 @@
 """AI 잔여 사용량 위젯의 공통 데이터 모델 및 유틸리티 모듈.
 
-각 프로바이더(Claude, Codex, Gemini, Argon) 모듈이 공통으로 사용하는
+각 프로바이더(Claude, Codex, Gemini) 모듈이 공통으로 사용하는
 데이터 구조(QuotaMetric, ProviderStatus)와 표준 라이브러리 기반 HTTP/시간 변환 함수를 정의한다.
 """
 
@@ -36,7 +36,7 @@ class QuotaMetric:
 
 @dataclass
 class ProviderStatus:
-    """각 AI 서비스(Claude, Codex, Gemini, Argon)의 연동 상태 및 잔여 사용량."""
+    """각 AI 서비스(Claude, Codex, Gemini)의 연동 상태 및 잔여 사용량."""
 
     name: str
     connected: bool

@@ -1,7 +1,9 @@
-"""Gemini 및 Argon(Gemini 4 Argon) 잔여 사용량 조회 모듈.
+"""Gemini (Antigravity) 잔여 사용량 조회 모듈.
 
 로컬에 저장된 Google OAuth 토큰(위젯 전용 저장소, Windows 자격 증명 관리자, Antigravity IDE DB)을
-순서대로 탐색하고, 단일 API 호출로 일반 Gemini 모델과 Argon 주간 쿼터를 분리 조회한다.
+순서대로 탐색하고, 단일 API 호출로 Gemini 모델 그룹과 그 밖의 모델 그룹(Claude 등) 쿼터를 조회한다.
+
+2026-12-01 부터 개인 요금제에서 Gemini 4 Argon 이 빠져(Enterprise 전용) 별도 Argon 카드는 없앴다.
 """
 
 from __future__ import annotations
@@ -221,18 +223,15 @@ def get_gemini_refresh_token() -> str | None:
     return _extract_credman_refresh_token() or _extract_antigravity_refresh_token()
 
 
-def fetch_gemini_and_argon() -> tuple[ProviderStatus, ProviderStatus]:
-    """Google Code Assist (Antigravity) API에서 Gemini 일반 모델과 Gemini 4 Argon 잔여량을 분리 조회한다.
+def fetch_gemini() -> ProviderStatus:
+    """Google Code Assist (Antigravity) API 에서 Gemini 잔여량을 조회한다.
 
-    단일 API 호출(retrieveUserQuotaSummary)로 두 그룹 데이터를 모두 받아와
-    불필요한 중복 네트워크 왕복을 방지하고 UI에는 별도 카드로 분리해 제공한다.
+    2026-12 기준 응답 그룹: 'Gemini Models'(Neon·Carbon·Hydrogen 공유 쿼터, bucketId gemini-5h/gemini-weekly)
+    와 'Claude and GPT models'(bucketId 3p-5h/3p-weekly). Gemini 그룹은 기본 행, 나머지는 세부 행이다.
     """
     refresh_token = get_gemini_refresh_token()
     if not refresh_token:
-        return (
-            ProviderStatus("Gemini", False, error="계정 미연동 ([계정 연동] 클릭)"),
-            ProviderStatus("Argon", False, error="Gemini 계정 연동 시 함께 표시됨"),
-        )
+        return ProviderStatus("Gemini", False, error="계정 미연동 ([계정 연동] 클릭)")
 
     try:
         client_id, client_secret = get_gemini_oauth_client()
@@ -250,7 +249,7 @@ def fetch_gemini_and_argon() -> tuple[ProviderStatus, ProviderStatus]:
         ca_headers = {
             "Authorization": f"Bearer {access_token}",
             "Content-Type": "application/json",
-            # 서버가 Gemini Models 및 Gemini 4 Argon 버킷을 모두 내려주려면
+            # 서버가 모델 그룹별 쿼터 버킷을 모두 내려주려면
             # Antigravity CLI 형식의 User-Agent와 최신 빌드 CL 번호가 포함되어야 한다.
             "User-Agent": (
                 "antigravity/cli/1.4.2 "
@@ -285,8 +284,8 @@ def fetch_gemini_and_argon() -> tuple[ProviderStatus, ProviderStatus]:
             data=json.dumps({"project": project}).encode("utf-8"),
         )
 
-        gemini_metrics: list[QuotaMetric] = []
-        argon_metrics: list[QuotaMetric] = []
+        main_metrics: list[QuotaMetric] = []
+        detail_metrics: list[QuotaMetric] = []
 
         # 5시간 한도를 위쪽에, 주간 한도를 아래쪽에 일관되게 배치한다.
         window_labels = {"5h": "5시간 한도 잔여", "weekly": "7일 주간 잔여"}
@@ -307,39 +306,24 @@ def fetch_gemini_and_argon() -> tuple[ProviderStatus, ProviderStatus]:
                 bucket_id = str(b.get("bucketId") or f"{gname}.{win}")
                 reset = format_reset(b.get("resetTime"))
 
-                if "Argon" in gname or "argon" in bucket_id:
-                    argon_metrics.append(QuotaMetric(label, rem, reset, key=f"argon.{bucket_id}"))
-                elif "Gemini" in gname or bucket_id.startswith("gemini-"):
-                    gemini_metrics.append(QuotaMetric(label, rem, reset, key=f"gemini.{bucket_id}"))
+                # 그룹 이름에 'Gemini' 가 들어가도(예: Enterprise 의 'Gemini 4 Argon') 별도 쿼터일 수 있어
+                # 이름이 아니라 bucketId 로 메인 Gemini 공유 쿼터를 가려낸다.
+                if bucket_id.startswith("gemini-"):
+                    main_metrics.append(QuotaMetric(label, rem, reset, key=f"gemini.{bucket_id}"))
                 else:
-                    # 그 밖의 모델 그룹(같은 계정에 붙는 다른 모델 쿼터)도 버리지 않고 세부 행으로 둔다.
-                    # 무엇이 올지 서버마다 달라 기본은 숨기고, 필요한 사람만 ⚙ 에서 켠다.
-                    gemini_metrics.append(
+                    # 그 밖의 모델 그룹도 버리지 않고 세부 행으로 둔다.
+                    # 무엇이 올지 요금제마다 달라 기본은 숨기고, 필요한 사람만 ⚙ 에서 켠다.
+                    detail_metrics.append(
                         QuotaMetric(
                             f"{gname or '기타'} · {label}", rem, reset,
                             key=f"gemini.{bucket_id}", detail=True,
                         )
                     )
 
-        gemini_status = ProviderStatus("Gemini", True, plan=plan, metrics=gemini_metrics)
-        if argon_metrics:
-            argon_status = ProviderStatus("Argon", True, plan="GEMINI 4", metrics=argon_metrics)
-        else:
-            argon_status = ProviderStatus(
-                "Argon", False, plan="GEMINI 4", error="Argon 별도 쿼터 대상 요금제가 아님"
-            )
-        return gemini_status, argon_status
+        return ProviderStatus("Gemini", True, plan=plan, metrics=main_metrics + detail_metrics)
     except urllib.error.HTTPError as e:
-        err_msg = f"API 오류 ({e.code}) - 재연동 필요"
-        transient = is_transient(e)
-        return (
-            ProviderStatus("Gemini", False, error=err_msg, transient=transient),
-            ProviderStatus("Argon", False, error=err_msg, transient=transient),
+        return ProviderStatus(
+            "Gemini", False, error=f"API 오류 ({e.code}) - 재연동 필요", transient=is_transient(e)
         )
     except Exception as e:
-        err_msg = f"조회 실패: {e}"
-        transient = is_transient(e)
-        return (
-            ProviderStatus("Gemini", False, error=err_msg, transient=transient),
-            ProviderStatus("Argon", False, error=err_msg, transient=transient),
-        )
+        return ProviderStatus("Gemini", False, error=f"조회 실패: {e}", transient=is_transient(e))

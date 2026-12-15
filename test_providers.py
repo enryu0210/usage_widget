@@ -142,7 +142,11 @@ def check_gemini_falls_back_to_bundled_client(tmp: pathlib.Path) -> None:
 
 
 def check_gemini_keeps_other_groups_as_detail(tmp: pathlib.Path) -> None:
-    """Gemini/Argon 이 아닌 모델 그룹도 버리지 말고 Gemini 카드의 세부(기본 숨김) 행으로 둬야 한다."""
+    """Gemini 공유 쿼터 외의 모델 그룹은 버리지 말고 Gemini 카드의 세부(기본 숨김) 행으로 둬야 한다.
+
+    2026-12-15 실응답 형태: 'Gemini Models'(gemini-*) + 'Claude and GPT models'(3p-*).
+    Enterprise 에 남은 'Gemini 4 Argon' 처럼 이름에 Gemini 가 들어가도 별도 쿼터면 세부 행이어야 한다.
+    """
     summary = {"groups": [
         {"displayName": "Gemini Models", "buckets": [
             {"bucketId": "gemini-weekly", "window": "weekly", "remainingFraction": 0.5},
@@ -151,8 +155,8 @@ def check_gemini_keeps_other_groups_as_detail(tmp: pathlib.Path) -> None:
         {"displayName": "Gemini 4 Argon", "buckets": [
             {"bucketId": "argon-weekly", "window": "weekly", "remainingFraction": 0.3},
         ]},
-        {"displayName": "Claude Models", "buckets": [
-            {"bucketId": "claude-5h", "window": "5h", "remainingFraction": 0.7},
+        {"displayName": "Claude and GPT models", "buckets": [
+            {"bucketId": "3p-5h", "window": "5h", "remainingFraction": 0.7},
         ]},
     ]}
 
@@ -164,13 +168,13 @@ def check_gemini_keeps_other_groups_as_detail(tmp: pathlib.Path) -> None:
         return summary
 
     with mock.patch.object(gemini, "get_gemini_refresh_token", lambda: "rt"),          mock.patch.object(gemini, "get_gemini_oauth_client", lambda: ("cid", "sec")),          mock.patch.object(gemini, "http_json", fake_http_json):
-        gem, argon = gemini.fetch_gemini_and_argon()
+        gem = gemini.fetch_gemini()
 
     assert [(m.label, m.detail) for m in gem.metrics] == [
-        ("5시간 한도 잔여", False), ("7일 주간 잔여", False), ("Claude Models · 5시간 한도 잔여", True),
+        ("5시간 한도 잔여", False), ("7일 주간 잔여", False),
+        ("Gemini 4 Argon · 7일 주간 잔여", True), ("Claude and GPT models · 5시간 한도 잔여", True),
     ], gem.metrics
-    assert len({m.key for m in gem.metrics}) == 3, "행마다 고유 키가 있어야 표시 설정이 섞이지 않는다"
-    assert argon.connected and argon.metrics[0].key == "argon.argon-weekly"
+    assert len({m.key for m in gem.metrics}) == 4, "행마다 고유 키가 있어야 표시 설정이 섞이지 않는다"
 
 
 def check_codex_additional_limits_are_detail(tmp: pathlib.Path) -> None:
@@ -276,22 +280,32 @@ def check_timeout_retries_and_keeps_previous(tmp: pathlib.Path) -> None:
     assert not merged[1].connected  # 인증 실패는 덮지 않는다
 
 
-def check_claude_shows_new_model_windows(tmp: pathlib.Path) -> None:
-    """목록에 없는 새 모델 한도(seven_day_xxx)도 세부 행으로 나오고, 관계없는 키는 무시해야 한다."""
+def check_claude_reads_limits_rows(tmp: pathlib.Path) -> None:
+    """`limits` 배열이 있으면 그걸로 행을 만든다: 기본 행은 예전 키를 유지, 모델별(scoped) 행은 세부 행.
+
+    2026-12-15 실응답(PRO)은 session/weekly_all 만 오고 예전 키(five_hour 등)도 함께 온다.
+    """
     cred = tmp / ".credentials.json"
     cred.write_text(json.dumps({"claudeAiOauth": {"accessToken": "at"}}), encoding="utf-8")
     usage = {
-        "five_hour": {"utilization": 10, "resets_at": None},
-        "seven_day_new_model": {"utilization": 25, "resets_at": None},
-        "five_hour_new_model": None,  # 요금제가 안 주면 null — 행을 만들지 않는다
-        "extra_usage": {"utilization": 50},  # 한도 창이 아닌 키
+        "five_hour": {"utilization": 99, "resets_at": None},  # limits 가 있으면 무시돼야 한다
+        "limits": [
+            {"kind": "session", "group": "session", "percent": 12, "percent_precise": 11.9,
+             "resets_at": None, "scope": None},
+            {"kind": "weekly_all", "group": "weekly", "percent": 6, "resets_at": None, "scope": None},
+            {"kind": "weekly_scoped", "group": "weekly", "percent": 40, "resets_at": None,
+             "scope": {"kind": "model", "label": "Fable"}},
+            {"kind": "weekly_scoped", "group": "weekly", "percent": None},  # 값 없는 행은 건너뛴다
+        ],
     }
     with mock.patch.object(claude, "http_json", lambda url, **kw: usage):
         st = claude.fetch_claude(cred)
-    rows = {m.key: m for m in st.metrics}
-    assert set(rows) == {"claude.five_hour", "claude.seven_day_new_model"}, rows
-    new_row = rows["claude.seven_day_new_model"]
-    assert new_row.label == "7일 New Model 잔여" and new_row.detail and new_row.remaining_percent == 75.0
+    rows = [(m.key, m.label, round(m.remaining_percent, 1), m.detail) for m in st.metrics]
+    assert rows == [
+        ("claude.five_hour", "5시간 세션 잔여", 88.1, False),
+        ("claude.seven_day", "7일 주간 잔여", 94.0, False),
+        ("claude.weekly_scoped.fable", "7일 Fable 잔여", 60.0, True),
+    ], rows
 
 
 def check_updater_finds_and_installs(tmp: pathlib.Path) -> None:
@@ -347,7 +361,7 @@ if __name__ == "__main__":
                   check_agy_found_on_path, check_login_ignores_stray_requests,
                   check_gemini_falls_back_to_bundled_client, check_gemini_keeps_other_groups_as_detail,
                   check_codex_additional_limits_are_detail, check_display_settings_persist,
-                  check_timeout_retries_and_keeps_previous, check_claude_shows_new_model_windows,
+                  check_timeout_retries_and_keeps_previous, check_claude_reads_limits_rows,
                   check_updater_finds_and_installs, check_codex_model_usage_shows_status):
         with tempfile.TemporaryDirectory() as d:
             check(pathlib.Path(d))

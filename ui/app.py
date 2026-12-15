@@ -29,7 +29,7 @@ from .theme import (
 
 
 class UsageWidgetApp:
-    """Claude, Codex, Gemini, Argon 잔여 사용량을 표시하는 플로팅 위젯."""
+    """Claude, Codex, Gemini 잔여 사용량을 표시하는 플로팅 위젯."""
 
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
@@ -204,7 +204,7 @@ class UsageWidgetApp:
 
     def _on_link_click(self, provider_name: str) -> None:
         """연동 버튼 클릭 시 서비스별 인증 절차를 실행하고 완료 후 새로고침한다."""
-        if provider_name in ("Gemini", "Argon"):
+        if provider_name == "Gemini":
             self.status_label.configure(text="브라우저에서 Gemini 로그인을 완료해주세요...")
 
             def _gemini_worker() -> None:
@@ -212,7 +212,7 @@ class UsageWidgetApp:
                 # 반드시 잡아서 원인을 상태 표시줄에 띄운다.
                 try:
                     ok = link_gemini_oauth()
-                    message = "Gemini/Argon 연동 완료!" if ok else "연동 취소/시간 초과"
+                    message = "Gemini 연동 완료!" if ok else "연동 취소/시간 초과"
                 except Exception as e:
                     ok, message = False, f"연동 실패: {e}"
                 # 실패 시 새로고침하면 '최근 업데이트' 문구가 원인 메시지를 곧바로 덮어버리므로 성공 시에만 갱신한다.

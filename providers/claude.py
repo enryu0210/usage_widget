@@ -23,32 +23,86 @@ TOKEN_URLS = (
 )
 # Cloudflare 가 기본 Python-urllib UA 를 차단(403 error 1010)하므로 CLI UA 를 쓴다.
 USER_AGENT = "claude-code/2.0.0"
-# (응답 키, 라벨, 세부 행 여부). 모델별 주간 한도는 요금제에 따라 null 로 오거나 아예 없어서
-# 기본은 숨기고, 필요한 사람만 표시 설정(⚙)에서 켠다.
-USAGE_WINDOWS = (
+# 서버 `limits` 배열의 kind → (설정 키, 라벨).
+# 키를 예전 응답 키(five_hour/seven_day)와 똑같이 둬야 사용자가 ⚙ 에서 바꿔둔 표시 설정이 그대로 이어진다.
+LIMIT_KINDS = {
+    "session": ("five_hour", "5시간 세션 잔여"),
+    "weekly_all": ("seven_day", "7일 주간 잔여"),
+}
+# `limits` 가 없는 응답(구버전 서버·다른 요금제)용 예전 형식: (응답 키, 라벨, 세부 행 여부).
+LEGACY_WINDOWS = (
     ("five_hour", "5시간 세션 잔여", False),
     ("seven_day", "7일 주간 잔여", False),
     ("seven_day_sonnet", "7일 Sonnet 잔여", True),
     ("seven_day_opus", "7일 Opus 잔여", True),
 )
-# 위 목록에 없는 새 모델 한도(예: seven_day_fable)도 업데이트 없이 보이도록 접두어로 알아본다.
-WINDOW_PREFIXES = (("five_hour_", "5시간"), ("seven_day_", "7일"))
 
 
-def _usage_windows(usage: dict) -> list[tuple[str, str, bool]]:
-    """알려진 한도 창 + 응답에 새로 나타난 모델별 한도 창 목록을 (키, 라벨, 세부 여부)로 만든다."""
-    windows = list(USAGE_WINDOWS)
-    known = {key for key, _, _ in USAGE_WINDOWS}
-    for key in usage:
-        if key in known:
+def _remaining(used: float) -> float:
+    """사용률(0~100)을 잔여율로 바꾼다. 서버 값이 범위를 살짝 벗어나도 막대가 깨지지 않게 자른다."""
+    return max(0.0, min(100.0, 100.0 - float(used)))
+
+
+def _scope_name(scope: object) -> str:
+    """모델별(scoped) 한도 행이 무엇(예: Fable)에 대한 것인지 서버가 준 표시 이름을 꺼낸다."""
+    # ponytail: PRO 계정은 scope 가 늘 null 이라 실제 모양을 아직 못 봤다(2026-12-15).
+    # Claude Code 의 스키마 설명("a model or a surface, with the server's display label")만 보고
+    # 흔한 필드명을 차례로 시도한다. Max 계정 응답을 보면 정확한 필드 하나로 줄일 것.
+    if isinstance(scope, str):
+        return scope
+    if isinstance(scope, dict):
+        for field in ("display_label", "label", "display_name", "name", "model", "surface", "id"):
+            if scope.get(field):
+                return str(scope[field])
+    return ""
+
+
+def _limit_metrics(limits: list) -> list[QuotaMetric]:
+    """새 응답 형식 `limits` 배열을 행으로 만든다.
+
+    Claude Code 도 이 배열로 /usage 를 그리며, 스키마 설명에 "행은 kind 로 분류하고 라벨로 분류하지 말 것"
+    이라고 적혀 있다. Fable 같은 모델별 주간 한도(Max 요금제)는 kind 'weekly_scoped' 행으로 온다.
+    """
+    metrics: list[QuotaMetric] = []
+    for row in limits:
+        if not isinstance(row, dict) or row.get("percent") is None:
             continue
-        for prefix, period in WINDOW_PREFIXES:
-            if key.startswith(prefix):
-                model = key[len(prefix):].replace("_", " ").title()
-                # 어떤 모델이 올지 모르므로 기본 화면을 어지럽히지 않게 세부 행(기본 숨김)으로 둔다.
-                windows.append((key, f"{period} {model} 잔여", True))
-                break
-    return windows
+        kind = str(row.get("kind") or "")
+        used = row.get("percent_precise")
+        used = row["percent"] if used is None else used
+        reset = format_reset(row.get("resets_at"))
+
+        if kind in LIMIT_KINDS:
+            key, label = LIMIT_KINDS[kind]
+            metrics.append(QuotaMetric(label, _remaining(used), reset, key=f"claude.{key}"))
+            continue
+
+        # 그 밖의 행(모델·서비스별 한도)은 어떤 게 올지 모르므로 세부 행(기본 숨김)으로 둔다.
+        name = _scope_name(row.get("scope")) or kind or "기타"
+        period = "7일 " if row.get("group") == "weekly" else ""
+        slug = name.lower().replace(" ", "_")
+        metrics.append(
+            QuotaMetric(
+                f"{period}{name} 잔여", _remaining(used), reset,
+                key=f"claude.{kind}.{slug}", detail=True,
+            )
+        )
+    return metrics
+
+
+def _legacy_metrics(usage: dict) -> list[QuotaMetric]:
+    """`limits` 가 없을 때 예전 키(five_hour, seven_day, ...)로 행을 만든다."""
+    metrics: list[QuotaMetric] = []
+    for key, label, detail in LEGACY_WINDOWS:
+        win = usage.get(key)
+        if isinstance(win, dict) and win.get("utilization") is not None:
+            metrics.append(
+                QuotaMetric(
+                    label, _remaining(win["utilization"]), format_reset(win.get("resets_at")),
+                    key=f"claude.{key}", detail=detail,
+                )
+            )
+    return metrics
 
 
 def _refresh_access_token(cred_path: pathlib.Path, raw: dict, oauth: dict) -> str:
@@ -122,18 +176,12 @@ def fetch_claude(cred_path: pathlib.Path | None = None) -> ProviderStatus:
             },
         )
 
-        metrics: list[QuotaMetric] = []
-        for key, label, detail in _usage_windows(usage):
-            win = usage.get(key)
-            if isinstance(win, dict) and win.get("utilization") is not None:
-                used = float(win["utilization"])
-                rem = max(0.0, min(100.0, 100.0 - used))
-                metrics.append(
-                    QuotaMetric(
-                        label, rem, format_reset(win.get("resets_at")),
-                        key=f"claude.{key}", detail=detail,
-                    )
-                )
+        # 2026-12 서버는 `limits` 배열(서버가 정한 순서·분류)을 함께 준다. 모델별 한도는 여기에만 나오므로 우선 쓴다.
+        limits = usage.get("limits")
+        if isinstance(limits, list) and limits:
+            metrics = _limit_metrics(limits)
+        else:
+            metrics = _legacy_metrics(usage)
 
         return ProviderStatus("Claude", True, plan=plan, metrics=metrics)
     except urllib.error.HTTPError as e:

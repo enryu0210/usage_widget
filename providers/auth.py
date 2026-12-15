@@ -1,6 +1,6 @@
 """계정 연동 및 재로그인 실행 모듈.
 
-Gemini/Argon의 경우 로컬 루프백 HTTP 서버를 띄워 브라우저 Google OAuth 연동을 처리하고,
+Gemini의 경우 로컬 루프백 HTTP 서버를 띄워 브라우저 Google OAuth 연동을 처리하고,
 Claude와 Codex의 경우 각 공식 CLI의 로그인 터미널 창을 실행한다.
 """
 

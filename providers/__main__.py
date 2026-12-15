@@ -8,10 +8,10 @@ from . import fetch_all, format_reset
 
 
 def main() -> None:
-    """시간 포맷터 및 4개 카드(Claude, Codex, Gemini, Argon) 조회 동작을 검증한다."""
+    """시간 포맷터 및 3개 카드(Claude, Codex, Gemini) 조회 동작을 검증한다."""
     assert format_reset(dt.datetime.now(dt.timezone.utc).timestamp() + 3700).startswith("1시간")
     statuses = fetch_all()
-    assert len(statuses) == 4
+    assert len(statuses) == 3
     for st in statuses:
         print(f"[{st.name}] connected={st.connected} plan={st.plan} error={st.error}")
         for m in st.metrics:

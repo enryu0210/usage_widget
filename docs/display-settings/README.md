@@ -16,9 +16,9 @@
 
 | 서비스 | 세부 행 (기본 숨김) | 데이터 출처 |
 |---|---|---|
-| Claude | `7일 Sonnet 잔여`, `7일 Opus 잔여` | usage API `seven_day_sonnet` / `seven_day_opus` (null 이면 행 자체가 없음) |
+| Claude | `7일 <모델> 잔여` (예: Fable) | usage API `limits` 의 `weekly_scoped` 행. `limits` 가 없으면 예전 `seven_day_sonnet`/`seven_day_opus` (2026-12 변경, `docs/model-lineup-2026-12`) |
 | Codex | `<limit_name> · <창>` | WHAM `additional_rate_limits` |
-| Gemini | `<그룹명> · <창>` | `retrieveUserQuotaSummary` 의 Gemini/Argon 외 그룹 (이전엔 버려짐) |
+| Gemini | `<그룹명> · <창>` | `retrieveUserQuotaSummary` 의 `gemini-*` 버킷 외 그룹 (예: `Claude and GPT models`) |
 
 2026-10-23 실계정 확인: Gemini 응답에 `Claude and GPT models` 그룹(5시간·주간)이 있음.
 Claude PRO 계정은 Sonnet/Opus 주간 값이 내려오지 않음.
