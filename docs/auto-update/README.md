@@ -33,11 +33,11 @@
    - 레포에 Immutable releases 가 켜져 있어(2026-10-30~) **발행 후에는 exe 교체·태그 이동이 안 된다.**
      잘못 올렸으면 고치지 말고 버전을 하나 더 올려 새로 릴리스한다.
 
-## 4. Claude 새 모델 한도 (`providers/claude.py` `_usage_windows`)
-- 기존 4개 키(5시간/7일/Sonnet/Opus)는 그대로.
-- 그 외 `five_hour_*` / `seven_day_*` 키는 자동으로 세부 행(기본 숨김, ⚙ 에서 켬).
-  예: `seven_day_new_model` → `7일 New Model 잔여`
-- 값이 `null` 이거나 한도 창이 아닌 키(`extra_usage` 등)는 무시.
+## 4. Claude 새 모델 한도 (`providers/claude.py`)
+- 2026-12 부터 사용량 응답의 `limits` 배열(`kind`: `session` / `weekly_all` / `weekly_scoped`)을 우선 읽는다.
+  `weekly_scoped` 같은 모델별 한도는 세부 행(기본 숨김, ⚙ 에서 켬). 예: Max 요금제 Fable → `7일 Fable 잔여`
+- `limits` 가 없으면 예전 4개 키(5시간/7일/Sonnet/Opus)로 처리. 예전 `seven_day_*` 접두어 추측은 없앴다.
+- 상세·근거: `docs/model-lineup-2026-12/README.md`
 
 ## 4-1. Codex 모델별 사용 가능 여부 (GPT-6 Astra 등)
 - 실제 WHAM 응답(2026-10-30, Pro): `"model_usage": {"gpt-6-astra": {"available": true, "available_at": null, ...}}`.
